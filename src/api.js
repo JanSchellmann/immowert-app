@@ -9,6 +9,49 @@ let _apiBase = (import.meta.env.VITE_API_BASE || "").replace(/\/+$/, "");
 const api = (path) => _apiBase + path;
 export const getApiBase = () => _apiBase;
 
+// Deutsche Feldnamen für Prüffehler (Pydantic nennt sie technisch).
+const FELD_LABEL = {
+  baujahr: "Baujahr", wohnflaeche: "Wohnfläche", kaufpreis: "Kaufpreis",
+  grundstuecksflaeche: "Grundstücksfläche", zimmer: "Zimmer", zustand: "Zustand",
+  ausstattung: "Ausstattung", nettokaltmiete_monat: "Nettokaltmiete",
+  liegenschaftszins: "Liegenschaftszins", energie_kennwert: "Energiekennwert",
+  email: "E-Mail", name: "Name",
+};
+
+// Übersetzt eine einzelne Pydantic-Fehlermeldung ins Deutsche, mit Feldbezug.
+function einFehler(item) {
+  if (!item || typeof item !== "object") return typeof item === "string" ? item : null;
+  const loc = Array.isArray(item.loc) ? item.loc : [];
+  const feldKey = [...loc].reverse().find((x) => typeof x === "string" && x !== "body");
+  const feld = FELD_LABEL[feldKey] || feldKey;
+  const typ = item.type || "";
+  let text = item.msg || "ungültiger Wert";
+  if (typ.includes("greater_than") || typ.includes("less_than")) {
+    const g = item.ctx && (item.ctx.ge ?? item.ctx.gt ?? item.ctx.le ?? item.ctx.lt);
+    text = g != null ? `Wert außerhalb des gültigen Bereichs (Grenze ${g})` : "Wert außerhalb des gültigen Bereichs";
+  } else if (typ.includes("missing")) {
+    text = "Pflichtangabe fehlt";
+  } else if (typ.includes("parsing") || typ.includes("type") || typ.includes("int") || typ.includes("float")) {
+    text = "Zahl erwartet";
+  }
+  return feld ? `${feld}: ${text}` : text;
+}
+
+// Macht aus einer Server-Fehlerantwort immer einen lesbaren Text. FastAPI liefert
+// bei Schema-Prüffehlern "detail" als Liste von Objekten; ohne Aufbereitung würde
+// im UI "[object Object]" stehen.
+function fehlerText(body, status, fallback) {
+  const d = body && body.detail;
+  if (typeof d === "string" && d.trim()) return d;
+  if (Array.isArray(d)) {
+    const msgs = d.map(einFehler).filter((m) => typeof m === "string" && m);
+    if (msgs.length) return "Bitte Eingaben prüfen – " + [...new Set(msgs)].join("; ");
+  } else if (d && typeof d === "object" && typeof d.msg === "string") {
+    return d.msg;
+  }
+  return fallback || `Fehler ${status}`;
+}
+
 // Liest die Backend-Adresse aus app-config.json neben der App. Vor dem ersten
 // API-Aufruf aufrufen (siehe main.jsx). Fehlt die Datei, bleibt die Vorgabe.
 export async function ladeConfig() {
@@ -31,7 +74,7 @@ async function post(path, body) {
   });
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}));
-    throw new Error(detail.detail || `Fehler ${res.status}`);
+    throw new Error(fehlerText(detail, res.status, `Fehler ${res.status}`));
   }
   return res.json();
 }
@@ -62,7 +105,7 @@ export async function adminStatus(token) {
   const res = await fetch(api("/api/admin/status"), { headers: adminHeaders(token) });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Status-Fehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Status-Fehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
@@ -79,7 +122,7 @@ export async function uploadOnoffice(file, abschlag, token) {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Upload-Fehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Upload-Fehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
@@ -118,7 +161,7 @@ async function adminGet(path, token) {
   const res = await fetch(api(path), { headers: adminHeaders(token) });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Fehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Fehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
@@ -133,7 +176,7 @@ async function adminPost(path, body, token) {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Fehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Fehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
@@ -154,7 +197,7 @@ export async function uploadInventar(file, token) {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Upload-Fehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Upload-Fehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
@@ -165,7 +208,7 @@ export async function clearInventar(token) {
   const res = await fetch(api("/api/admin/inventar"), { method: "DELETE", headers: adminHeaders(token) });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Fehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Fehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
@@ -181,7 +224,7 @@ export async function parseListing(text, token) {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Auslesefehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Auslesefehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
@@ -193,7 +236,7 @@ export async function listAngebote(token) {
   const res = await fetch(api("/api/admin/angebote"), { headers: adminHeaders(token) });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Fehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Fehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
@@ -209,7 +252,7 @@ export async function addAngebot(felder, token) {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Speicherfehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Speicherfehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
@@ -223,7 +266,7 @@ export async function deleteAngebot(id, token) {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Löschfehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Löschfehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
@@ -239,7 +282,7 @@ async function fetchReportHtml(payload) {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    throw new Error(d.detail || `Report-Fehler ${res.status}`);
+    throw new Error(fehlerText(d, res.status, `Report-Fehler ${res.status}`));
   }
   return res.text();
 }
@@ -269,7 +312,7 @@ async function downloadServerPdf(payload) {
   });
   if (!res.ok) {
     const d = await res.json().catch(() => ({}));
-    const err = new Error(d.detail || `Report-Fehler ${res.status}`);
+    const err = new Error(fehlerText(d, res.status, `Report-Fehler ${res.status}`));
     err.status = res.status;
     throw err;
   }
