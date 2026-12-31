@@ -1,0 +1,11 @@
+# Abhängigkeiten / Build-Caches
+node_modules/
+.vite/
+.DS_Store
+*.local
+
+# /tool/-Build (wird vom Backend ausgeliefert, nicht Teil der App auf GitHub Pages)
+dist/
+
+# WICHTIG: docs/ wird NICHT ignoriert.
+# GitHub Pages liefert die App aus main/docs aus.
